@@ -8546,15 +8546,16 @@ impl Renderer {
         }
         laps.lap("r_prepare");
         // Frame generation: its present thread acquires and presents, this frame draws
-        // into frames of its own. Not over menus that blur the frame, a shader pack's
-        // own post passes, HDR (or the 16-bit frame it was started with) or the title screen.
+        // into frames of its own. Under a `shaders/` pack, its own post passes draw the
+        // pack's final into frame generation's world and the made frame comes from there.
+        // Not over one of Horizon's native packs finishing on its own frame, menus that
+        // blur the frame, HDR (or the 16-bit frame it was started with) or the title screen.
         let fg = self.frame_gen.on
             && !self.frame_gen.paused
             && self.hdr.is_none()
             && self.output.frame.format == self.config.format.remove_srgb_suffix()
             && !frame.title
             && frame.menu_blur.is_none()
-            && self.pack_post.as_ref().is_none_or(|p| p.1.is_none())
             && self.native.as_ref().is_none_or(|n| n.post.is_none())
             && (self.surface.is_none()
                 || self.config.usage.contains(wgpu::TextureUsages::COPY_DST));
@@ -12221,6 +12222,18 @@ impl Renderer {
             && let Some((dimension, Some(mut post))) = self.pack_post.take()
         {
             let size = self.world_post.size().unwrap_or([1, 1]);
+            // Frame generation: the pack's final draws into its world, the one the flow and
+            // the interpolation read, as the world's post draws it there without a pack.
+            // Made here, before the terrain closure below captures the renderer.
+            let fg_world = if fg_frames.is_some() {
+                Some(
+                    self.frame_gen
+                        .world(&self.device, &self.world_post, &self.config),
+                )
+            } else {
+                None
+            };
+            let fg_screen = fg_world.as_ref().unwrap_or(&view_target);
             let weather = match &self.hud.atlas_texture {
                 Some(atlas) if pack_draws_weather => self
                     .pack_weather
@@ -12331,7 +12344,7 @@ impl Renderer {
                 &mut encoder,
                 color,
                 depth,
-                if upscale { color } else { &view_target },
+                if upscale { color } else { fg_screen },
                 frame,
                 &frame.pack,
                 size,
@@ -12349,7 +12362,29 @@ impl Renderer {
             self.pack_post = Some((dimension, Some(post)));
             if upscale {
                 self.world_post
-                    .finish_pack(&mut encoder, &view_target, self.own_timing.as_mut());
+                    .finish_pack(&mut encoder, fg_screen, self.own_timing.as_mut());
+            }
+            if let Some((_, generated)) = &fg_frames {
+                fg_made = self.frame_gen_generated(
+                    &mut encoder,
+                    frame,
+                    depth,
+                    size,
+                    jittered,
+                    view_proj,
+                    generated,
+                    &view_target,
+                    Overlay {
+                        hand_quads: hand_quads * u32::from(!pack_draws_hand),
+                        first_hand_vertex: made_hand_vertex,
+                        crosshair,
+                        first_crosshair: debug_depth + debug_top,
+                        world_depth: false,
+                        real: false,
+                        hand_drawn: !pack_draws_hand,
+                        hand_view_proj,
+                    },
+                );
             }
         } else if let Some((color, depth)) = &scaled
             && native_post
@@ -12373,32 +12408,16 @@ impl Renderer {
                 .world(&self.device, &self.world_post, &self.config);
             self.world_post
                 .finish(&self.queue, &mut encoder, &world, self.own_timing.as_mut());
-            let camera = frame_gen::Camera {
+            fg_made = self.frame_gen_generated(
+                &mut encoder,
+                frame,
+                depth,
+                self.world_post.size().unwrap_or(size),
                 jittered,
                 view_proj,
-                depth: depth.clone(),
-                render_size: self.world_post.size().unwrap_or(size),
-                jitter: self.world_post.jitter_pixels(),
-                reproject: self.frame_gen.camera_motion(view_proj, frame.camera),
-                near: NEAR_PLANE,
-                far: frame.depth_far,
-                fov_y: frame.fov_degrees.to_radians(),
-            };
-            let generated_view = generated.create_view(&wgpu::TextureViewDescriptor {
-                format: Some(self.config.format.remove_srgb_suffix()),
-                ..Default::default()
-            });
-            fg_made = self.frame_gen.generate(
-                &self.device,
-                &self.queue,
-                &mut encoder,
-                &self.world_post,
+                generated,
                 &view_target,
-                &generated_view,
-                &camera,
-            );
-            if fg_made {
-                let overlay = Overlay {
+                Overlay {
                     hand_quads: hand_quads * u32::from(!pack_draws_hand),
                     first_hand_vertex: made_hand_vertex,
                     crosshair,
@@ -12407,9 +12426,8 @@ impl Renderer {
                     real: false,
                     hand_drawn: !pack_draws_hand,
                     hand_view_proj,
-                };
-                self.draw_overlay(&mut encoder, frame, &generated_view, generated, &overlay);
-            }
+                },
+            );
         } else if scaled.is_some() {
             self.world_post.finish(
                 &self.queue,
@@ -12809,6 +12827,54 @@ impl Renderer {
         self.last_encode = started.elapsed().saturating_sub(self.last_wait);
         Ok(true)
     }
+    /// Frame generation's made frame, once the picture (the world's post, or a shader
+    /// pack's final) has finished in frame generation's world: the camera's motion, the
+    /// optical flow and the interpolation make it, and the hand, the camera overlays and
+    /// the HUD draw over it as over the real frame. Returns whether a frame was made
+    /// (the first after a reset was not).
+    #[allow(clippy::too_many_arguments)]
+    fn frame_gen_generated(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        depth: &wgpu::TextureView,
+        render_size: [u32; 2],
+        jittered: Mat4,
+        view_proj: Mat4,
+        generated: &wgpu::Texture,
+        view_target: &wgpu::TextureView,
+        overlay: Overlay,
+    ) -> bool {
+        let camera = frame_gen::Camera {
+            jittered,
+            view_proj,
+            depth: depth.clone(),
+            render_size,
+            jitter: self.world_post.jitter_pixels(),
+            reproject: self.frame_gen.camera_motion(view_proj, frame.camera),
+            near: NEAR_PLANE,
+            far: frame.depth_far,
+            fov_y: frame.fov_degrees.to_radians(),
+        };
+        let generated_view = generated.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(self.config.format.remove_srgb_suffix()),
+            ..Default::default()
+        });
+        let made = self.frame_gen.generate(
+            &self.device,
+            &self.queue,
+            encoder,
+            &self.world_post,
+            view_target,
+            &generated_view,
+            &camera,
+        );
+        if made {
+            self.draw_overlay(encoder, frame, &generated_view, generated, &overlay);
+        }
+        made
+    }
+
     /// What draws over the world, on the real frame and frame generation's made one:
     /// the hand, entity outlines, post effects, screen effects, the debug crosshair and
     /// the HUD. Returns the world icon's readback, taken on the real frame.

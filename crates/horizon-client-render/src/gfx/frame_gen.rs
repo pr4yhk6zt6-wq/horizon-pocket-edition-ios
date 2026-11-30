@@ -569,4 +569,118 @@ mod tests {
         fg.halfway_hand(&[other], turned, &mut out);
         assert_eq!(out[3].pos, [0.0; 3]);
     }
+
+    /// A first frame resets (none made), a second one interpolates a made frame: the
+    /// machinery the world's post and a shader pack's `final` both draw into.
+    #[test]
+    fn a_second_frame_makes_one() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((adapter, device, queue)) = crate::gfx::test_gpu::optional_device() else {
+            return;
+        };
+        if !crate::gfx::test_gpu::supports_texture_usage(
+            &adapter,
+            wgpu::TextureFormat::Depth32Float,
+            wgpu::TextureUsages::TEXTURE_BINDING,
+        ) {
+            return;
+        }
+        let format = wgpu::TextureFormat::Bgra8Unorm;
+        let size = [64, 64];
+        let post = super::super::world_post::Post::new(&device, format, "test");
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            format,
+            width: size[0],
+            height: size[1],
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+            view_formats: vec![format],
+            color_space: wgpu::SurfaceColorSpace::default(),
+        };
+        let view = |format, usage| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: None,
+                    size: wgpu::Extent3d {
+                        width: size[0],
+                        height: size[1],
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let screen = view(
+            format,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST,
+        );
+        let depth = view(
+            wgpu::TextureFormat::Depth32Float,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        // The depth is reversed: 1 at the near plane.
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Frame generation test depth"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        queue.submit([encoder.finish()]);
+        let atlas = view(
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let mut fg = FrameGen::new();
+        // The world the flow and the interpolation read (as under a pack's `final`).
+        let _world = fg.world(&device, &post, &config);
+        let made = |fg: &mut FrameGen, reproject: Option<Mat4>| {
+            fg.track_entities(&device, &atlas, &[], &[], DVec3::ZERO);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let made_one = fg.generate(
+                &device,
+                &queue,
+                &mut encoder,
+                &post,
+                &screen,
+                &screen,
+                &Camera {
+                    jittered: Mat4::IDENTITY,
+                    view_proj: Mat4::IDENTITY,
+                    depth: depth.clone(),
+                    render_size: size,
+                    jitter: [0.0, 0.0],
+                    reproject,
+                    near: 0.1,
+                    far: 100.0,
+                    fov_y: 1.0,
+                },
+            );
+            queue.submit([encoder.finish()]);
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            made_one
+        };
+        // The first frame has no previous one: the world is copied, none made.
+        assert!(!made(&mut fg, None));
+        // The second frame's camera follows the first: a frame is made.
+        let reproject = fg.camera_motion(Mat4::IDENTITY, DVec3::ZERO);
+        assert!(made(&mut fg, reproject));
+    }
 }
