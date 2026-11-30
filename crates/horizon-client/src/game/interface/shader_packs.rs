@@ -626,7 +626,9 @@ impl Game<'_> {
                             .unwrap_or_default();
                         let cache_key = CacheKey {
                             pack: name.to_owned(),
-                            fingerprint: fingerprint(&path),
+                            fingerprint: fingerprint(&path)
+                                .map(|n| n.to_string())
+                                .unwrap_or_else(|| "unreadable".to_owned()),
                             folder: program_folder.clone(),
                             options: format!(
                                 "profile={profile}\n{}\n{}",
