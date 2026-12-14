@@ -244,6 +244,9 @@ impl Game<'_> {
             },
             // key.swapOffhand: on a server, ServerboundPlayerActionPacket SWAP_ITEM_WITH_OFFHAND
             // (the server swaps the hands and sends both slots back; spectators can't).
+            // The phone lives in the off hand. This press opens it and sends no swap, on a server
+            // or here: the touch Offhand button is this key (pad route of key.swapOffhand).
+            KeyCode::KeyF if self.screen == Screen::Playing && self.open_phone_from_offhand() => {}
             KeyCode::KeyF if self.screen == Screen::Playing && self.remote.is_some() => {
                 self.remote_swap_pressed();
             }

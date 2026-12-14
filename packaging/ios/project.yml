@@ -99,6 +99,26 @@ targets:
           else
             echo "warning: no $assets; run tools/ios_prepare.py first, or the setup can't prepare the game."
           fi
+          # The phone is a content mod plus the web view in the game. The .hmod has to be in the
+          # bundle: iOS will not fetch it later. app.rs copies it into Documents/horizon-mods.
+          python3 - "$root" "$bundle" << 'PY'
+          import sys
+          import zipfile
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          bundle = Path(sys.argv[2])
+          src = root / "packaging/ios/phone-mod"
+          if not (src / "horizon-mod.toml").is_file():
+              raise SystemExit("error: packaging/ios/phone-mod has no horizon-mod.toml")
+          out_dir = bundle / "assets"
+          out_dir.mkdir(parents=True, exist_ok=True)
+          out = out_dir / "phone.hmod"
+          with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+              for path in sorted(src.rglob("*")):
+                  if path.is_file():
+                      archive.write(path, path.relative_to(src).as_posix())
+          print(f"Horizon PE: bundled phone.hmod, {out.stat().st_size} bytes.")
+          PY
     settings:
       base:
         INFOPLIST_FILE: GameInfo.plist

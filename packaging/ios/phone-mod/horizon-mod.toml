@@ -1,0 +1,9 @@
+id = "phone"
+name = "Smartphone"
+version = "1.0.0"
+description = "A phone for the off hand. Press the swap-hands button to open a web page. The page needs the Horizon PE build that includes this phone."
+authors = ["Horizon PE"]
+license = "MIT"
+api = "0.2"
+side = "both"
+capabilities = ["registries"]

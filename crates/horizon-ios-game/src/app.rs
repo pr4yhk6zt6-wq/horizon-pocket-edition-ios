@@ -46,6 +46,45 @@ fn on_game_stack<R>(callback: impl FnOnce() -> R) -> R {
     stacker::maybe_grow(GAME_STACK_LEFT, GAME_STACK, callback)
 }
 
+/// Copy the bundled phone content mod into the game folder and turn it on, before the game
+/// starts. A line `mod.phone:false` is left alone.
+fn install_phone_mod(home: &Path) {
+    let Some(exe) = std::env::current_exe().ok() else {
+        return;
+    };
+    let Some(bundled) = exe.parent().map(|dir| dir.join("assets").join("phone.hmod")) else {
+        return;
+    };
+    if !bundled.is_file() {
+        return;
+    }
+    let dir = home.join("horizon-mods");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let dest = dir.join("phone.hmod");
+    if std::fs::copy(&bundled, &dest).is_err() {
+        eprintln!("Horizon: the phone mod did not reach {}", dest.display());
+        return;
+    }
+    let list = home.join("horizon-mods.txt");
+    let text = std::fs::read_to_string(&list).unwrap_or_default();
+    if text.lines().any(|line| {
+        let line = line.trim();
+        line.starts_with("mod.phone:")
+    }) {
+        return;
+    }
+    let mut out = text;
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str("mod.phone:true\n");
+    if std::fs::write(&list, out).is_err() {
+        eprintln!("Horizon: could not enable the phone mod in {}", list.display());
+    }
+}
+
 /// The game folder (Documents) and the private one (Library/Application Support/Starling).
 fn folders() -> (PathBuf, PathBuf) {
     let home = std::env::var_os("HOME").map_or_else(std::env::temp_dir, PathBuf::from);
@@ -119,6 +158,7 @@ pub fn main() {
     let (home, private) = folders();
     let _ = std::fs::create_dir_all(&home);
     let _ = std::fs::create_dir_all(&private);
+    install_phone_mod(&home);
     capture_stderr(&home);
     let (args, env) = command_line(&private);
     let ram_limit = ram_limit_mb();
@@ -324,6 +364,7 @@ impl ApplicationHandler for App {
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        horizon_gamecontroller::phone_foreground();
         if !self.started {
             self.started = true;
             // A 120 Hz screen runs an app at 60 unless the app asks for more.
@@ -350,6 +391,8 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // The phone's web view stays above the game view, and follows a resize or the keyboard.
+        horizon_gamecontroller::phone_keep_front();
         // Files other apps handed this one ("Open in", the share sheet): into the import inbox,
         // which the game installs from.
         for file in winit::platform::ios::take_opened_files() {
@@ -369,6 +412,7 @@ impl ApplicationHandler for App {
     }
 
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        horizon_gamecontroller::phone_background();
         self.with_game(event_loop, |game| game.suspended(event_loop));
     }
 

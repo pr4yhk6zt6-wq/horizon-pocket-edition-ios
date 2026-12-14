@@ -44,6 +44,7 @@ pub struct Snapshot {
 
 /// Horizon PE: the game's sound beside other apps' (audio_session.rs).
 pub mod audio_session;
+mod phone;
 
 #[cfg(target_os = "ios")]
 mod ios {
@@ -237,6 +238,7 @@ mod uikit {
 
     mod picker;
     pub use picker::{export, notice, pick, presenting, share};
+    mod browser;
 
     // Full CoreGraphics layouts, though only some fields are read.
     #[allow(dead_code)]
@@ -960,6 +962,26 @@ mod uikit {
             }
         }
     }
+
+    pub(super) fn toggle_phone() -> bool {
+        browser::toggle()
+    }
+
+    pub(super) fn close_phone() {
+        browser::close();
+    }
+
+    pub(super) fn phone_keep_front() {
+        browser::keep_front();
+    }
+
+    pub(super) fn phone_background() {
+        browser::background();
+    }
+
+    pub(super) fn phone_foreground() {
+        browser::foreground();
+    }
 }
 
 /// Asks iOS, once, to show the game at the screen's highest frame rate (120 on a ProMotion
@@ -1247,6 +1269,51 @@ pub fn presenting() -> bool {
     return uikit::presenting();
     #[cfg(not(target_os = "ios"))]
     false
+}
+
+/// Open or close the phone's web view. False when it could not be built, and off iOS.
+///
+/// The page is a real `WKWebView`, so video stays a system layer rather than a texture of the
+/// held item. Closing it pauses that media. Rotating changes only the phone view.
+pub fn toggle_phone() -> bool {
+    #[cfg(target_os = "ios")]
+    return uikit::toggle_phone();
+    #[cfg(not(target_os = "ios"))]
+    false
+}
+
+/// Hide the phone and pause its media, if it is open.
+pub fn close_phone() {
+    #[cfg(target_os = "ios")]
+    uikit::close_phone();
+}
+
+/// Keep an open phone above a view the game added, and follow a resize or the keyboard.
+pub fn phone_keep_front() {
+    #[cfg(target_os = "ios")]
+    uikit::phone_keep_front();
+}
+
+/// The app left the screen: pause an open phone's media. The page is kept.
+pub fn phone_background() {
+    #[cfg(target_os = "ios")]
+    uikit::phone_background();
+}
+
+/// The app is on screen again: resume an open phone's media.
+pub fn phone_foreground() {
+    #[cfg(target_os = "ios")]
+    uikit::phone_foreground();
+}
+
+/// The content-mod item that opens the phone.
+pub fn phone_item_id() -> &'static str {
+    phone::ITEM_ID
+}
+
+/// Whether `item_id` is that phone.
+pub fn is_phone_item(item_id: &str) -> bool {
+    phone::is_phone(item_id)
 }
 
 #[cfg(test)]
