@@ -250,7 +250,8 @@ fn build(mtm: MainThreadMarker) -> bool {
     let chrome: Retained<Chrome> = unsafe { msg_send![Chrome::alloc(mtm), init] };
     let nav: Retained<Nav> = unsafe { msg_send![Nav::alloc(mtm), init] };
     // SAFETY: WebKit and UIKit constructors, on the main thread. A nil result stops the build.
-    let built = unsafe {
+    // The closure returns Option, so `?` stays here instead of leaving `build`.
+    let built = (|| unsafe {
         let config: Option<Retained<AnyObject>> = msg_send![class!(WKWebViewConfiguration), new];
         let config = config?;
         let _: () = msg_send![&*config, setAllowsInlineMediaPlayback: true];
@@ -307,7 +308,7 @@ fn build(mtm: MainThreadMarker) -> bool {
         let _: () = msg_send![&*root, addSubview: &*container];
         let _: () = msg_send![&*field, addTarget: &*chrome, action: objc2::sel!(phoneGo), forControlEvents: EDIT_END];
         Some((container, web, field))
-    };
+    })();
     let Some((container, web, field)) = built else {
         return false;
     };
@@ -348,7 +349,8 @@ fn build(mtm: MainThreadMarker) -> bool {
         buttons.push(made);
     }
     let stored = PHONE.with(|slot| {
-        let Some(phone) = slot.borrow_mut().as_mut() else {
+        let mut guard = slot.borrow_mut();
+        let Some(phone) = guard.as_mut() else {
             return false;
         };
         phone.buttons = buttons;
@@ -409,7 +411,8 @@ fn layout_if_needed() {
     let field_row = 32.0;
     let pad = 6.0;
     PHONE.with(|slot| {
-        let Some(phone) = slot.borrow().as_ref() else {
+        let guard = slot.borrow();
+        let Some(phone) = guard.as_ref() else {
             return;
         };
         place(&phone.container, frame);
@@ -464,7 +467,8 @@ fn layout_if_needed() {
 
 fn show(open: bool) {
     PHONE.with(|slot| {
-        let Some(phone) = slot.borrow().as_ref() else {
+        let guard = slot.borrow();
+        let Some(phone) = guard.as_ref() else {
             return;
         };
         // SAFETY: a live view, on the main thread.
