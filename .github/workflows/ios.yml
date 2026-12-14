@@ -179,7 +179,9 @@ jobs:
     # After the stage when there is one (a build without those mods has none).
     needs: stage
     if: ${{ !cancelled() && (needs.stage.result == 'success' || needs.stage.result == 'skipped') }}
-    runs-on: macos-26
+    # The arm64 macOS pool did not assign a runner. This Intel image still
+    # cross-builds the arm64 phone binary.
+    runs-on: macos-26-intel
     timeout-minutes: 240
     env:
       IOS_TARGET: aarch64-apple-ios
@@ -414,8 +416,8 @@ jobs:
   simulator:
     needs: stage
     # Not for the mod builds service's builds (mod-build.yml), which a player waits on.
-    if: ${{ !cancelled() && (needs.stage.result == 'success' || needs.stage.result == 'skipped') && (inputs.simulator || !inputs.artifact) }}
-    runs-on: macos-26
+    if: ${{ !cancelled() && (needs.stage.result == 'success' || needs.stage.result == 'skipped') && inputs.simulator }}
+    runs-on: macos-26-intel
     timeout-minutes: 180
     env:
       IOS_TARGET: aarch64-apple-ios-sim
