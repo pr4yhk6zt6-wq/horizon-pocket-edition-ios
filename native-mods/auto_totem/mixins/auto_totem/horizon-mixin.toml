@@ -1,0 +1,39 @@
+[mod]
+id = "auto_totem"
+version = "0.1.0"
+# Alone at this site for now; the higher number keeps the refill ahead of any other
+# mod that also hooks the totem's use (the same-site rule: higher runs first).
+priority = 100
+
+# No pin: `packaging/ios/native_stage.sh` stamps the commit the build runs on, and
+# this helper calls the app's own internals (`Game::slot_set`, the inventory fields,
+# `has_death_protection`, `bundle::Contents`). A build whose internals moved then
+# fails in the compiler and names it, instead of loading something half-right.
+
+# `[[module]]`: the `use` item the helper writes, inserted into
+# `crates/horizon-client/src/game/items/totem.rs` — where `Game::apply_totem`
+# lives. `items/` is an area (it holds a `.game-area` marker), so its module path is
+# `crate::game::totem`. A helper file itself holds no `use` line of its own, so the
+# one name the totem module does not already see comes in here.
+[[module]]
+id = "uses"
+file = "crates/horizon-client/src/game/items/totem.rs"
+name = "auto_totem_uses"
+source = "uses.rs"
+
+# The one injection. `Game::apply_totem` is the app's single place where a totem is
+# used up, and the value it is about to return is handed to the helper, which fills
+# the empty off hand and returns that very same value: the game's own behaviour —
+# health to 1, the totem's effects, entity event 35, the stat — is untouched.
+# Reached from `Game::tick` -> `tick_totem` (this window's player) and from
+# `lan_actions` (each LAN player, after their body is swapped back in), so there is
+# no tick hook and no per-tick scan here: the helper runs only when a totem fired.
+[[injection]]
+id = "refill"
+kind = "RETURN"
+target = "horizon_client::game::totem::Game<'_>::apply_totem"
+helper = "hand.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "value", ty = "Option<crate::game::totem::Body>", value = "$value" },
+]
